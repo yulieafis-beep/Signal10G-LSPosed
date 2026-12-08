@@ -9,7 +9,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Ubah teks ikon jaringan seluler menjadi 5G, 6G, hingga 10G" />
+            android:value="Custom teks &amp; ukuran ikon sinyal (5G–10G) | Built by fisbot_69" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />

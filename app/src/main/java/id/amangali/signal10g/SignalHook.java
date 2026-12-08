@@ -21,15 +21,20 @@ public class SignalHook implements IXposedHookLoadPackage {
     private static final String PKG_NAME = "id.amangali.signal10g";
     private static final String PREFS_NAME = "signal_prefs";
     private static final String KEY_LABEL = "custom_signal_text";
+    private static final String KEY_SIZE = "custom_signal_size";
     private static XSharedPreferences xPrefs;
+
+    private static void ensurePrefs() {
+        if (xPrefs == null) {
+            xPrefs = new XSharedPreferences(PKG_NAME, PREFS_NAME);
+            xPrefs.makeWorldReadable();
+        }
+        xPrefs.reload();
+    }
 
     private static String getCustomLabel() {
         try {
-            if (xPrefs == null) {
-                xPrefs = new XSharedPreferences(PKG_NAME, PREFS_NAME);
-                xPrefs.makeWorldReadable();
-            }
-            xPrefs.reload();
+            ensurePrefs();
             String val = xPrefs.getString(KEY_LABEL, "10G");
             return (val != null && !val.trim().isEmpty()) ? val.trim() : "10G";
         } catch (Throwable t) {
@@ -37,10 +42,28 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
     }
 
+    private static float getCustomSizeScale() {
+        try {
+            ensurePrefs();
+            int pct = xPrefs.getInt(KEY_SIZE, 105);
+            return Math.max(50, Math.min(160, pct)) / 100f;
+        } catch (Throwable t) {
+            return 1.05f;
+        }
+    }
+
     private static Drawable createCustomSignalDrawable(int widthPx, int heightPx) {
         final String label = getCustomLabel();
-        final int w = Math.max(widthPx > 0 ? widthPx : 64, label.length() * 22);
+        final float scale = getCustomSizeScale();
         final int h = heightPx > 0 ? heightPx : 42;
+        final float textSize = h * 0.78f * scale;
+
+        final Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        measurePaint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        measurePaint.setTextSize(textSize);
+        final int textWidth = (int) Math.ceil(measurePaint.measureText(label)) + 8;
+        final int w = Math.max(widthPx > 0 ? widthPx : 64, textWidth);
+
         return new Drawable() {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -49,7 +72,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                 paint.setColor(Color.WHITE);
                 paint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(h * 0.78f);
+                paint.setTextSize(textSize);
                 Paint.FontMetrics fm = paint.getFontMetrics();
                 float y = (h / 2f) - ((fm.ascent + fm.descent) / 2f);
                 canvas.drawText(label, w / 2f, y, paint);
