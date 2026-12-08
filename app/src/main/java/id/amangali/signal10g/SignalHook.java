@@ -12,7 +12,6 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
@@ -27,9 +26,9 @@ public class SignalHook implements IXposedHookLoadPackage {
             @Override
             public void draw(Canvas canvas) {
                 paint.setColor(Color.WHITE);
-                paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                paint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(h * 0.72f);
+                paint.setTextSize(h * 0.78f);
                 Paint.FontMetrics fm = paint.getFontMetrics();
                 float y = (h / 2f) - ((fm.ascent + fm.descent) / 2f);
                 canvas.drawText("10G", w / 2f, y, paint);
@@ -66,6 +65,10 @@ public class SignalHook implements IXposedHookLoadPackage {
     private static boolean isTargetMobileIconName(String resName) {
         if (resName == null) return false;
         String lower = resName.toLowerCase();
+        // Kecualikan ikon VoLTE / VoWiFi agar tidak ikut berubah jadi 10G
+        if (lower.contains("volte") || lower.contains("vowifi") || lower.contains("ims")) {
+            return false;
+        }
         return (lower.contains("4g") || lower.contains("lte"))
                 && (lower.contains("mobiledata") || lower.contains("signal") || lower.contains("ic_"));
     }
@@ -76,9 +79,6 @@ public class SignalHook implements IXposedHookLoadPackage {
             return;
         }
 
-        XposedBridge.log("Signal10G: Hook aktif di com.android.systemui");
-
-        // 1. Intercept Resources.getDrawable(int id, Theme theme) untuk semua resource 4G/LTE di SystemUI
         try {
             XposedHelpers.findAndHookMethod(
                     Resources.class,
@@ -104,11 +104,9 @@ public class SignalHook implements IXposedHookLoadPackage {
                         }
                     }
             );
-        } catch (Throwable t) {
-            XposedBridge.log("Signal10G getDrawable error: " + t.getMessage());
+        } catch (Throwable ignored) {
         }
 
-        // 2. Intercept ImageView.setImageResource(int resId)
         try {
             XposedHelpers.findAndHookMethod(
                     ImageView.class,
@@ -134,7 +132,6 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
-        // 3. Intercept TextView jika ROM merender sebagai teks
         try {
             XposedHelpers.findAndHookMethod(
                     TextView.class,
