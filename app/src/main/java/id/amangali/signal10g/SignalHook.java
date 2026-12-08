@@ -12,13 +12,34 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public class SignalHook implements IXposedHookLoadPackage {
 
-    private static Drawable create10GDrawable(int widthPx, int heightPx) {
-        final int w = widthPx > 0 ? widthPx : 64;
+    private static final String PKG_NAME = "id.amangali.signal10g";
+    private static final String PREFS_NAME = "signal_prefs";
+    private static final String KEY_LABEL = "custom_signal_text";
+    private static XSharedPreferences xPrefs;
+
+    private static String getCustomLabel() {
+        try {
+            if (xPrefs == null) {
+                xPrefs = new XSharedPreferences(PKG_NAME, PREFS_NAME);
+                xPrefs.makeWorldReadable();
+            }
+            xPrefs.reload();
+            String val = xPrefs.getString(KEY_LABEL, "10G");
+            return (val != null && !val.trim().isEmpty()) ? val.trim() : "10G";
+        } catch (Throwable t) {
+            return "10G";
+        }
+    }
+
+    private static Drawable createCustomSignalDrawable(int widthPx, int heightPx) {
+        final String label = getCustomLabel();
+        final int w = Math.max(widthPx > 0 ? widthPx : 64, label.length() * 22);
         final int h = heightPx > 0 ? heightPx : 42;
         return new Drawable() {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -31,7 +52,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                 paint.setTextSize(h * 0.78f);
                 Paint.FontMetrics fm = paint.getFontMetrics();
                 float y = (h / 2f) - ((fm.ascent + fm.descent) / 2f);
-                canvas.drawText("10G", w / 2f, y, paint);
+                canvas.drawText(label, w / 2f, y, paint);
             }
 
             @Override
@@ -65,7 +86,6 @@ public class SignalHook implements IXposedHookLoadPackage {
     private static boolean isTargetMobileIconName(String resName) {
         if (resName == null) return false;
         String lower = resName.toLowerCase();
-        // Kecualikan ikon VoLTE / VoWiFi agar tidak ikut berubah jadi 10G
         if (lower.contains("volte") || lower.contains("vowifi") || lower.contains("ims")) {
             return false;
         }
@@ -97,7 +117,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                                     Drawable orig = (Drawable) param.getResult();
                                     int w = orig != null ? orig.getIntrinsicWidth() : 64;
                                     int h = orig != null ? orig.getIntrinsicHeight() : 42;
-                                    param.setResult(create10GDrawable(w, h));
+                                    param.setResult(createCustomSignalDrawable(w, h));
                                 }
                             } catch (Throwable ignored) {
                             }
@@ -121,7 +141,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                                 if (id == 0) return;
                                 String entryName = iv.getResources().getResourceEntryName(id);
                                 if (isTargetMobileIconName(entryName)) {
-                                    iv.setImageDrawable(create10GDrawable(68, 42));
+                                    iv.setImageDrawable(createCustomSignalDrawable(68, 42));
                                     param.setResult(null);
                                 }
                             } catch (Throwable ignored) {
@@ -147,7 +167,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                             if (text != null) {
                                 String raw = text.toString().trim();
                                 if (raw.equals("4G") || raw.equals("4G+") || raw.equals("LTE") || raw.equals("LTE+")) {
-                                    param.args[0] = "10G";
+                                    param.args[0] = getCustomLabel();
                                 }
                             }
                         }
