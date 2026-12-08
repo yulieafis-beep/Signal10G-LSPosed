@@ -1,9 +1,15 @@
 package id.amangali.signal10g;
 
+import android.content.res.Resources;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.widget.ImageView;
 import android.widget.TextView;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Set;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -12,9 +18,57 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public class SignalHook implements IXposedHookLoadPackage {
 
-    private static final Set<String> TARGET_LABELS = new HashSet<>(
-            Arrays.asList("4G", "4G+", "LTE", "LTE+", "4.5G")
-    );
+    private static Drawable create10GDrawable(int widthPx, int heightPx) {
+        final int w = widthPx > 0 ? widthPx : 64;
+        final int h = heightPx > 0 ? heightPx : 42;
+        return new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+            @Override
+            public void draw(Canvas canvas) {
+                paint.setColor(Color.WHITE);
+                paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(h * 0.72f);
+                Paint.FontMetrics fm = paint.getFontMetrics();
+                float y = (h / 2f) - ((fm.ascent + fm.descent) / 2f);
+                canvas.drawText("10G", w / 2f, y, paint);
+            }
+
+            @Override
+            public void setAlpha(int alpha) {
+                paint.setAlpha(alpha);
+            }
+
+            @Override
+            public void setColorFilter(ColorFilter colorFilter) {
+                paint.setColorFilter(colorFilter);
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public int getOpacity() {
+                return PixelFormat.TRANSLUCENT;
+            }
+
+            @Override
+            public int getIntrinsicWidth() {
+                return w;
+            }
+
+            @Override
+            public int getIntrinsicHeight() {
+                return h;
+            }
+        };
+    }
+
+    private static boolean isTargetMobileIconName(String resName) {
+        if (resName == null) return false;
+        String lower = resName.toLowerCase();
+        return (lower.contains("4g") || lower.contains("lte"))
+                && (lower.contains("mobiledata") || lower.contains("signal") || lower.contains("ic_"));
+    }
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -22,7 +76,65 @@ public class SignalHook implements IXposedHookLoadPackage {
             return;
         }
 
-        // Hook 1: Pencegatan aman pada TextView di dalam proses SystemUI saja
+        XposedBridge.log("Signal10G: Hook aktif di com.android.systemui");
+
+        // 1. Intercept Resources.getDrawable(int id, Theme theme) untuk semua resource 4G/LTE di SystemUI
+        try {
+            XposedHelpers.findAndHookMethod(
+                    Resources.class,
+                    "getDrawable",
+                    int.class,
+                    Resources.Theme.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                Resources res = (Resources) param.thisObject;
+                                int id = (int) param.args[0];
+                                if (id == 0) return;
+                                String entryName = res.getResourceEntryName(id);
+                                if (isTargetMobileIconName(entryName)) {
+                                    Drawable orig = (Drawable) param.getResult();
+                                    int w = orig != null ? orig.getIntrinsicWidth() : 64;
+                                    int h = orig != null ? orig.getIntrinsicHeight() : 42;
+                                    param.setResult(create10GDrawable(w, h));
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable t) {
+            XposedBridge.log("Signal10G getDrawable error: " + t.getMessage());
+        }
+
+        // 2. Intercept ImageView.setImageResource(int resId)
+        try {
+            XposedHelpers.findAndHookMethod(
+                    ImageView.class,
+                    "setImageResource",
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                ImageView iv = (ImageView) param.thisObject;
+                                int id = (int) param.args[0];
+                                if (id == 0) return;
+                                String entryName = iv.getResources().getResourceEntryName(id);
+                                if (isTargetMobileIconName(entryName)) {
+                                    iv.setImageDrawable(create10GDrawable(68, 42));
+                                    param.setResult(null);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable ignored) {
+        }
+
+        // 3. Intercept TextView jika ROM merender sebagai teks
         try {
             XposedHelpers.findAndHookMethod(
                     TextView.class,
@@ -37,45 +149,14 @@ public class SignalHook implements IXposedHookLoadPackage {
                             CharSequence text = (CharSequence) param.args[0];
                             if (text != null) {
                                 String raw = text.toString().trim();
-                                if (TARGET_LABELS.contains(raw)) {
+                                if (raw.equals("4G") || raw.equals("4G+") || raw.equals("LTE") || raw.equals("LTE+")) {
                                     param.args[0] = "10G";
                                 }
                             }
                         }
                     }
             );
-        } catch (Throwable t) {
-            XposedBridge.log("Signal10G TextView hook skip: " + t.getMessage());
-        }
-
-        // Hook 2: Pencegatan pemetaan ikon jaringan seluler modern (Android 14-17)
-        String[] mappingClasses = new String[]{
-                "com.android.settingslib.mobile.MobileMappings",
-                "com.android.systemui.statusbar.pipeline.mobile.data.model.NetworkNameModel",
-                "com.android.systemui.statusbar.policy.MobileSignalController"
-        };
-
-        for (String clsName : mappingClasses) {
-            try {
-                Class<?> cls = XposedHelpers.findClassIfExists(clsName, lpparam.classLoader);
-                if (cls != null) {
-                    XposedBridge.hookAllMethods(cls, "toString", new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            Object res = param.getResult();
-                            if (res instanceof String) {
-                                String str = (String) res;
-                                if (str.contains("4G+")) {
-                                    param.setResult(str.replace("4G+", "10G"));
-                                } else if (str.contains("4G")) {
-                                    param.setResult(str.replace("4G", "10G"));
-                                }
-                            }
-                        }
-                    });
-                }
-            } catch (Throwable ignored) {
-            }
+        } catch (Throwable ignored) {
         }
     }
 }
