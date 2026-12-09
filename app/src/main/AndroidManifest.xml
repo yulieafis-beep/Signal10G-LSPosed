@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher"
+                android:icon="@drawable/ic_launcher_adaptive"
+        android:roundIcon="@drawable/ic_launcher_adaptive"
         android:label="Signal Customizer">
 
         <meta-data
