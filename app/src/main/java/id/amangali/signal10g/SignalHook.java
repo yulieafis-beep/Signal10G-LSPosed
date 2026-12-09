@@ -1,5 +1,9 @@
 package id.amangali.signal10g;
 
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -8,8 +12,24 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.net.TrafficStats;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XSharedPreferences;
@@ -18,11 +38,35 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public class SignalHook implements IXposedHookLoadPackage {
 
-    private static final String PKG_NAME = "id.amangali.signal10g";
-    private static final String PREFS_NAME = "signal_prefs";
-    private static final String KEY_LABEL = "custom_signal_text";
-    private static final String KEY_SIZE = "custom_signal_size";
+    public static final String PKG_NAME = "id.amangali.signal10g";
+    public static final String PREFS_NAME = "signal_prefs";
+    public static final String ACTION_UPDATE_CONFIG = "id.amangali.signal10g.ACTION_UPDATE_CONFIG";
+
+    public static final String KEY_LABEL = "custom_signal_text";
+    public static final String KEY_SIZE = "custom_signal_size";
+    public static final String KEY_COLOR = "custom_signal_color";
+    public static final String KEY_STYLE = "custom_signal_style"; // 0=Bold, 1=Normal, 2=Italic
+    public static final String KEY_HIDE_VOLTE = "hide_volte_icon";
+
+    public static final String KEY_NET_ENABLE = "net_speed_enable";
+    public static final String KEY_NET_SIZE = "net_speed_size";
+    public static final String KEY_NET_HIDE_IDLE = "net_speed_hide_idle";
+
     private static XSharedPreferences xPrefs;
+    private static boolean receiverRegistered = false;
+
+    // Cache referensi view untuk Live Apply
+    private static final List<WeakReference<ImageView>> trackedSignalImages = new ArrayList<>();
+    private static final List<WeakReference<TextView>> trackedSignalTexts = new ArrayList<>();
+    private static final List<WeakReference<ImageView>> trackedVolteImages = new ArrayList<>();
+    private static WeakReference<TextView> netSpeedViewRef = null;
+    private static WeakReference<TextView> clockViewRef = null;
+
+    // Variabel TrafficStats
+    private static Handler speedHandler;
+    private static long lastRxBytes = -1;
+    private static long lastTxBytes = -1;
+    private static long lastTimestamp = 0;
 
     private static void ensurePrefs() {
         if (xPrefs == null) {
@@ -52,16 +96,79 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
     }
 
+    private static int getCustomColor() {
+        try {
+            ensurePrefs();
+            String hex = xPrefs.getString(KEY_COLOR, "#FFFFFF");
+            if (hex == null || hex.trim().isEmpty()) return Color.WHITE;
+            if (!hex.startsWith("#")) hex = "#" + hex;
+            return Color.parseColor(hex.trim());
+        } catch (Throwable t) {
+            return Color.WHITE;
+        }
+    }
+
+    private static Typeface getCustomTypeface() {
+        try {
+            ensurePrefs();
+            int style = xPrefs.getInt(KEY_STYLE, 0);
+            if (style == 1) return Typeface.create("sans-serif-condensed", Typeface.NORMAL);
+            if (style == 2) return Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC);
+            return Typeface.create("sans-serif-condensed", Typeface.BOLD);
+        } catch (Throwable t) {
+            return Typeface.create("sans-serif-condensed", Typeface.BOLD);
+        }
+    }
+
+    private static boolean isHideVolte() {
+        try {
+            ensurePrefs();
+            return xPrefs.getBoolean(KEY_HIDE_VOLTE, false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isNetSpeedEnabled() {
+        try {
+            ensurePrefs();
+            return xPrefs.getBoolean(KEY_NET_ENABLE, true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private static float getNetSpeedTextSizeSp() {
+        try {
+            ensurePrefs();
+            int sp = xPrefs.getInt(KEY_NET_SIZE, 12);
+            return Math.max(8, Math.min(18, sp));
+        } catch (Throwable t) {
+            return 12f;
+        }
+    }
+
+    private static boolean isNetSpeedHideIdle() {
+        try {
+            ensurePrefs();
+            return xPrefs.getBoolean(KEY_NET_HIDE_IDLE, false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static Drawable createCustomSignalDrawable(int widthPx, int heightPx) {
         final String label = getCustomLabel();
         final float scale = getCustomSizeScale();
+        final int textColor = getCustomColor();
+        final Typeface tf = getCustomTypeface();
         final int h = heightPx > 0 ? heightPx : 42;
         final float textSize = h * 0.78f * scale;
 
         final Paint measurePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        measurePaint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        measurePaint.setTypeface(tf);
         measurePaint.setTextSize(textSize);
-        final int textWidth = (int) Math.ceil(measurePaint.measureText(label)) + 8;
+        final int textWidth = (int) Math.ceil(measurePaint.measureText(label)) + 10;
         final int w = Math.max(widthPx > 0 ? widthPx : 64, textWidth);
 
         return new Drawable() {
@@ -69,8 +176,8 @@ public class SignalHook implements IXposedHookLoadPackage {
 
             @Override
             public void draw(Canvas canvas) {
-                paint.setColor(Color.WHITE);
-                paint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+                paint.setColor(textColor);
+                paint.setTypeface(tf);
                 paint.setTextAlign(Paint.Align.CENTER);
                 paint.setTextSize(textSize);
                 Paint.FontMetrics fm = paint.getFontMetrics();
@@ -85,7 +192,10 @@ public class SignalHook implements IXposedHookLoadPackage {
 
             @Override
             public void setColorFilter(ColorFilter colorFilter) {
-                paint.setColorFilter(colorFilter);
+                // Terapkan filter warna sistem hanya jika pengguna memilih warna putih standar
+                if (textColor == Color.WHITE) {
+                    paint.setColorFilter(colorFilter);
+                }
             }
 
             @Override
@@ -106,14 +216,207 @@ public class SignalHook implements IXposedHookLoadPackage {
         };
     }
 
-    private static boolean isTargetMobileIconName(String resName) {
+    private static boolean isVolteIconName(String resName) {
         if (resName == null) return false;
         String lower = resName.toLowerCase();
-        if (lower.contains("volte") || lower.contains("vowifi") || lower.contains("ims")) {
-            return false;
-        }
+        return lower.contains("volte") || lower.contains("vowifi") || lower.contains("ims") || lower.contains("hd_voice");
+    }
+
+    private static boolean isTargetMobileIconName(String resName) {
+        if (resName == null || isVolteIconName(resName)) return false;
+        String lower = resName.toLowerCase();
         return (lower.contains("4g") || lower.contains("lte"))
                 && (lower.contains("mobiledata") || lower.contains("signal") || lower.contains("ic_"));
+    }
+
+    private static void trackImageView(List<WeakReference<ImageView>> list, ImageView iv) {
+        for (WeakReference<ImageView> ref : list) {
+            if (ref.get() == iv) return;
+        }
+        list.add(new WeakReference<>(iv));
+    }
+
+    private static void trackTextView(TextView tv) {
+        for (WeakReference<TextView> ref : trackedSignalTexts) {
+            if (ref.get() == tv) return;
+        }
+        trackedSignalTexts.add(new WeakReference<>(tv));
+    }
+
+    private static void refreshAllLiveViews() {
+        ensurePrefs();
+        String newLabel = getCustomLabel();
+        int newColor = getCustomColor();
+        Typeface newTf = getCustomTypeface();
+        boolean hideVolte = isHideVolte();
+
+        // 1. Update ImageView ikon sinyal
+        Iterator<WeakReference<ImageView>> imgIt = trackedSignalImages.iterator();
+        while (imgIt.hasNext()) {
+            ImageView iv = imgIt.next().get();
+            if (iv == null) {
+                imgIt.remove();
+            } else {
+                iv.setImageDrawable(createCustomSignalDrawable(68, 42));
+                iv.invalidate();
+            }
+        }
+
+        // 2. Update TextView ikon sinyal
+        Iterator<WeakReference<TextView>> txtIt = trackedSignalTexts.iterator();
+        while (txtIt.hasNext()) {
+            TextView tv = txtIt.next().get();
+            if (tv == null) {
+                txtIt.remove();
+            } else {
+                tv.setText(newLabel);
+                tv.setTextColor(newColor);
+                tv.setTypeface(newTf);
+                tv.invalidate();
+            }
+        }
+
+        // 3. Update visibilitas VoLTE
+        Iterator<WeakReference<ImageView>> volteIt = trackedVolteImages.iterator();
+        while (volteIt.hasNext()) {
+            ImageView iv = volteIt.next().get();
+            if (iv == null) {
+                volteIt.remove();
+            } else {
+                iv.setVisibility(hideVolte ? View.GONE : View.VISIBLE);
+            }
+        }
+
+        // 4. Update Net Speed View
+        if (netSpeedViewRef != null) {
+            TextView speedTv = netSpeedViewRef.get();
+            if (speedTv != null) {
+                speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, getNetSpeedTextSizeSp());
+                speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
+                if (clockViewRef != null && clockViewRef.get() != null) {
+                    speedTv.setTextColor(clockViewRef.get().getCurrentTextColor());
+                }
+            }
+        }
+    }
+
+    private static void registerLiveReceiver(Context ctx) {
+        if (receiverRegistered || ctx == null) return;
+        try {
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            IntentFilter filter = new IntentFilter(ACTION_UPDATE_CONFIG);
+            BroadcastReceiver receiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    new Handler(Looper.getMainLooper()).post(SignalHook::refreshAllLiveViews);
+                }
+            };
+            if (Build.VERSION.SDK_INT >= 33) {
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                appCtx.registerReceiver(receiver, filter);
+            }
+            receiverRegistered = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void setupNetSpeedView(TextView clockView) {
+        if (clockView == null) return;
+        clockViewRef = new WeakReference<>(clockView);
+        registerLiveReceiver(clockView.getContext());
+
+        if (!(clockView.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) clockView.getParent();
+
+        // Cek apakah sudah pernah disuntikkan
+        TextView existing = parent.findViewWithTag("fisbot69_netspeed");
+        if (existing != null) {
+            netSpeedViewRef = new WeakReference<>(existing);
+            return;
+        }
+
+        Context ctx = clockView.getContext();
+        TextView speedTv = new TextView(ctx);
+        speedTv.setTag("fisbot69_netspeed");
+        speedTv.setText("0 B/s");
+        speedTv.setTextColor(clockView.getCurrentTextColor());
+        speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, getNetSpeedTextSizeSp());
+        speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        speedTv.setSingleLine(true);
+        speedTv.setGravity(Gravity.CENTER_VERTICAL);
+        speedTv.setPadding(14, 0, 8, 0);
+        speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
+
+        int clockIndex = parent.indexOfChild(clockView);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.gravity = Gravity.CENTER_VERTICAL;
+        parent.addView(speedTv, clockIndex + 1, lp);
+
+        netSpeedViewRef = new WeakReference<>(speedTv);
+        startSpeedMonitor();
+    }
+
+    private static void startSpeedMonitor() {
+        if (speedHandler != null) return;
+        speedHandler = new Handler(Looper.getMainLooper());
+        lastRxBytes = TrafficStats.getTotalRxBytes();
+        lastTxBytes = TrafficStats.getTotalTxBytes();
+        lastTimestamp = System.currentTimeMillis();
+
+        Runnable ticker = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    TextView speedTv = netSpeedViewRef != null ? netSpeedViewRef.get() : null;
+                    if (speedTv != null) {
+                        if (!isNetSpeedEnabled()) {
+                            speedTv.setVisibility(View.GONE);
+                        } else {
+                            long now = System.currentTimeMillis();
+                            long currentRx = TrafficStats.getTotalRxBytes();
+                            long currentTx = TrafficStats.getTotalTxBytes();
+                            long elapsed = Math.max(200, now - lastTimestamp);
+
+                            long deltaBytes = Math.max(0, (currentRx - lastRxBytes) + (currentTx - lastTxBytes));
+                            long bytesPerSec = (deltaBytes * 1000L) / elapsed;
+
+                            lastRxBytes = currentRx;
+                            lastTxBytes = currentTx;
+                            lastTimestamp = now;
+
+                            if (bytesPerSec == 0 && isNetSpeedHideIdle()) {
+                                speedTv.setVisibility(View.GONE);
+                            } else {
+                                speedTv.setVisibility(View.VISIBLE);
+                                speedTv.setText(formatSpeed(bytesPerSec));
+                            }
+
+                            // Sinkronkan warna teks dengan jam (Light/Dark status bar)
+                            if (clockViewRef != null && clockViewRef.get() != null) {
+                                speedTv.setTextColor(clockViewRef.get().getCurrentTextColor());
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                speedHandler.postDelayed(this, 1000);
+            }
+        };
+        speedHandler.postDelayed(ticker, 1000);
+    }
+
+    private static String formatSpeed(long bytesPerSec) {
+        if (bytesPerSec < 1024) {
+            return bytesPerSec + " B/s";
+        } else if (bytesPerSec < 1024 * 1024) {
+            double kb = bytesPerSec / 1024.0;
+            return String.format(Locale.US, kb >= 100 ? "%.0f KB/s" : "%.1f KB/s", kb);
+        } else {
+            double mb = bytesPerSec / (1024.0 * 1024.0);
+            return String.format(Locale.US, "%.1f MB/s", mb);
+        }
     }
 
     @Override
@@ -122,6 +425,53 @@ public class SignalHook implements IXposedHookLoadPackage {
             return;
         }
 
+        // 1. Tameng Anti-Crash ROM (SecurityException READ_CONTACTS saat Soft Reboot)
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.systemui.statusbar.policy.UserInfoControllerImpl$3",
+                    lpparam.classLoader,
+                    "doInBackground",
+                    Object[].class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                Context ctx = (Context) XposedHelpers.getObjectField(
+                                        XposedHelpers.getSurroundingThis(param.thisObject), "mContext");
+                                if (ctx != null && ctx.checkSelfPermission("android.permission.READ_CONTACTS") != 0) {
+                                    param.setResult(null);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable ignored) {
+        }
+
+        // 2. Hook Jam Status Bar Kiri untuk menyuntikkan Net Speed Meter
+        try {
+            XposedHelpers.findAndHookMethod(
+                    "com.android.systemui.statusbar.policy.Clock",
+                    lpparam.classLoader,
+                    "updateClock",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                TextView clock = (TextView) param.thisObject;
+                                if (clock.getParent() != null) {
+                                    setupNetSpeedView(clock);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable ignored) {
+        }
+
+        // 3. Hook Resources.getDrawable untuk ikon sinyal
         try {
             XposedHelpers.findAndHookMethod(
                     Resources.class,
@@ -150,6 +500,7 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
+        // 4. Hook ImageView.setImageResource untuk ikon sinyal & sembunyikan VoLTE
         try {
             XposedHelpers.findAndHookMethod(
                     ImageView.class,
@@ -157,46 +508,4 @@ public class SignalHook implements IXposedHookLoadPackage {
                     int.class,
                     new XC_MethodHook() {
                         @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            try {
-                                ImageView iv = (ImageView) param.thisObject;
-                                int id = (int) param.args[0];
-                                if (id == 0) return;
-                                String entryName = iv.getResources().getResourceEntryName(id);
-                                if (isTargetMobileIconName(entryName)) {
-                                    iv.setImageDrawable(createCustomSignalDrawable(68, 42));
-                                    param.setResult(null);
-                                }
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    }
-            );
-        } catch (Throwable ignored) {
-        }
-
-        try {
-            XposedHelpers.findAndHookMethod(
-                    TextView.class,
-                    "setText",
-                    CharSequence.class,
-                    TextView.BufferType.class,
-                    boolean.class,
-                    int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            CharSequence text = (CharSequence) param.args[0];
-                            if (text != null) {
-                                String raw = text.toString().trim();
-                                if (raw.equals("4G") || raw.equals("4G+") || raw.equals("LTE") || raw.equals("LTE+")) {
-                                    param.args[0] = getCustomLabel();
-                                }
-                            }
-                        }
-                    }
-            );
-        } catch (Throwable ignored) {
-        }
-    }
-}
+                        p
