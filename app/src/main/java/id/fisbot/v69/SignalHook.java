@@ -237,16 +237,21 @@ public class SignalHook implements IXposedHookLoadPackage {
                 speedTv.setTextColor(clockView.getCurrentTextColor());
                 speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
                 speedTv.setGravity(Gravity.CENTER); speedTv.setIncludeFontPadding(false);
-                speedTv.setPadding(16, 0, 10, 0); applyNetSpeedLayoutStyle(speedTv);
+                                speedTv.setPadding(16, 0, 10, 0); applyNetSpeedLayoutStyle(speedTv);
                 speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
                 int pos = parent.indexOfChild(targetChild);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 lp.gravity = Gravity.CENTER_VERTICAL;
                 parent.addView(speedTv, pos >= 0 ? pos + 1 : parent.getChildCount(), lp);
-                                                trackView(trackedNetSpeedViews, speedTv);
+                trackView(trackedNetSpeedViews, speedTv);
                 startSpeedMonitor();
             } catch (Throwable ignored) {}
         });
+    }
+
+    private static void startSpeedMonitor() {
+        if (speedHandler != null) return;
+
     }
 
     private static void startSpeedMonitor() {
