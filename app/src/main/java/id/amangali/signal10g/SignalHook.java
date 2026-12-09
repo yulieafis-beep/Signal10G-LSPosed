@@ -326,17 +326,24 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
     }
 // --- BATAS TEMPEL BAGIAN 2 DI BAWAH INI ---
-            private static boolean isInsideLeftStatusBar(View view) {
-        View curr = view;
+    private static boolean isValidLeftClock(TextView clock) {
+        if (clock == null) return false;
+        // Tolak jika sudah ada Net Speed yang aktif di status bar
+        if (!trackedNetSpeedViews.isEmpty()) {
+            for (WeakReference<TextView> ref : trackedNetSpeedViews) {
+                if (ref.get() != null && ref.get().isAttachedToWindow()) {
+                    return false;
+                }
+            }
+        }
+        // Cek apakah berada di dalam QS Header (panel notifikasi yang ditarik)
+        View curr = clock;
         while (curr != null) {
             int id = curr.getId();
             if (id != View.NO_ID) {
                 try {
-                    String name = curr.getResources().getResourceEntryName(id);
-                    if ("status_bar_left_side".equals(name) || "left_clock_container".equals(name)) {
-                        return true;
-                    }
-                    if ("system_icons".equals(name) || "status_bar_end_side_content".equals(name) || "qs_header".equals(name)) {
+                    String name = curr.getResources().getResourceEntryName(id).toLowerCase();
+                    if (name.contains("qs_") || name.contains("header") || name.contains("system_icons") || name.contains("end_side")) {
                         return false;
                     }
                 } catch (Throwable ignored) {
@@ -345,55 +352,60 @@ public class SignalHook implements IXposedHookLoadPackage {
             if (!(curr.getParent() instanceof View)) break;
             curr = (View) curr.getParent();
         }
-        return false;
+        // Pastikan berada di separuh kiri layar (bukan jam kanan)
+        int[] loc = new int[2];
+        clock.getLocationOnScreen(loc);
+        int screenWidth = clock.getResources().getDisplayMetrics().widthPixels;
+        return loc[0] >= 0 && loc[0] < (screenWidth / 2);
     }
 
-    private static void setupNetSpeedView(TextView clockView) {
-        if (clockView == null || !isInsideLeftStatusBar(clockView)) return;
-
-        clockViewRef = new WeakReference<>(clockView);
+    private static void setupNetSpeedView(final TextView clockView) {
+        if (clockView == null) return;
         registerLiveReceiver(clockView.getContext());
 
-        // Cari LinearLayout kontainer kiri yang membungkus jam secara langsung
-        View targetChild = clockView;
-        ViewGroup parent = (clockView.getParent() instanceof ViewGroup) ? (ViewGroup) clockView.getParent() : null;
-        while (parent != null && !(parent instanceof LinearLayout) && (parent.getParent() instanceof ViewGroup)) {
-            targetChild = parent;
-            parent = (ViewGroup) parent.getParent();
-        }
-        if (parent == null) return;
+        // Tunggu 1 frame layout selesai agar koordinat layar (loc[0]) akurat
+        clockView.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (!isValidLeftClock(clockView)) return;
 
-        // Cegah duplikasi di parent maupun root status bar
-        View rootView = clockView.getRootView();
-        if (rootView != null) {
-            TextView existingInRoot = rootView.findViewWithTag("fisbot69_netspeed");
-            if (existingInRoot != null) {
-                trackTextView(trackedNetSpeedViews, existingInRoot);
-                return;
+                    clockViewRef = new WeakReference<>(clockView);
+                    View targetChild = clockView;
+                    ViewGroup parent = (clockView.getParent() instanceof ViewGroup) ? (ViewGroup) clockView.getParent() : null;
+                    while (parent != null && !(parent instanceof LinearLayout) && (parent.getParent() instanceof ViewGroup)) {
+                        targetChild = parent;
+                        parent = (ViewGroup) parent.getParent();
+                    }
+                    if (parent == null) return;
+
+                    if (parent.findViewWithTag("fisbot69_netspeed") != null) return;
+
+                    Context ctx = clockView.getContext();
+                    TextView speedTv = new TextView(ctx);
+                    speedTv.setTag("fisbot69_netspeed");
+                    speedTv.setText("0 B/s");
+                    speedTv.setTextColor(clockView.getCurrentTextColor());
+                    speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, getNetSpeedTextSizeSp());
+                    speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+                    speedTv.setSingleLine(true);
+                    speedTv.setGravity(Gravity.CENTER_VERTICAL);
+                    speedTv.setPadding(16, 0, 10, 0);
+                    speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
+
+                    int clockPos = parent.indexOfChild(targetChild);
+                    int insertIndex = (clockPos >= 0) ? (clockPos + 1) : parent.getChildCount();
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                    lp.gravity = Gravity.CENTER_VERTICAL;
+                    parent.addView(speedTv, insertIndex, lp);
+
+                    trackTextView(trackedNetSpeedViews, speedTv);
+                    startSpeedMonitor();
+                } catch (Throwable ignored) {
+                }
             }
-        }
-
-        Context ctx = clockView.getContext();
-        TextView speedTv = new TextView(ctx);
-        speedTv.setTag("fisbot69_netspeed");
-        speedTv.setText("0 B/s");
-        speedTv.setTextColor(clockView.getCurrentTextColor());
-        speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, getNetSpeedTextSizeSp());
-        speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-        speedTv.setSingleLine(true);
-        speedTv.setGravity(Gravity.CENTER_VERTICAL);
-        speedTv.setPadding(16, 0, 10, 0);
-        speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
-
-        int clockPos = parent.indexOfChild(targetChild);
-        int insertIndex = (clockPos >= 0) ? (clockPos + 1) : parent.getChildCount();
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        lp.gravity = Gravity.CENTER_VERTICAL;
-        parent.addView(speedTv, insertIndex, lp);
-
-        trackTextView(trackedNetSpeedViews, speedTv);
-        startSpeedMonitor();
+        });
     }
 
     private static void startSpeedMonitor() {
