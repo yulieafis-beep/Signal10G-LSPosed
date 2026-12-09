@@ -44,13 +44,17 @@ public class SignalHook implements IXposedHookLoadPackage {
     public static final String PREFS_NAME = "signal_prefs";
     public static final String ACTION_UPDATE_CONFIG = "id.amangali.signal10g.ACTION_UPDATE_CONFIG";
 
+    // Kunci Kustomisasi Sinyal & VoLTE
     public static final String KEY_LABEL = "custom_signal_text";
     public static final String KEY_SIZE = "custom_signal_size";
     public static final String KEY_COLOR = "custom_signal_color";
     public static final String KEY_STYLE = "custom_signal_style";
     public static final String KEY_HIDE_VOLTE = "hide_volte_icon";
 
+    // Kunci Monitor Lalu Lintas Jaringan (Ala Infinity X)
     public static final String KEY_NET_ENABLE = "net_speed_enable";
+    public static final String KEY_NET_MODE = "net_speed_mode"; // 0=1 Baris Gabung, 1=2 Baris (Angka/Satuan), 2=2 Baris (Up/Down)
+    public static final String KEY_NET_UNIT = "net_speed_unit"; // 0=Byte (kB/s), 1=Bit (kbps)
     public static final String KEY_NET_SIZE = "net_speed_size";
     public static final String KEY_NET_HIDE_IDLE = "net_speed_hide_idle";
 
@@ -138,13 +142,32 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
     }
 
+    private static int getNetSpeedMode() {
+        try {
+            ensurePrefs();
+            return xPrefs.getInt(KEY_NET_MODE, 1); // Default: 2 Baris ala Infinity X
+        } catch (Throwable t) {
+            return 1;
+        }
+    }
+
+    private static int getNetSpeedUnit() {
+        try {
+            ensurePrefs();
+            return xPrefs.getInt(KEY_NET_UNIT, 0); // Default: Byte (kB/s)
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     private static float getNetSpeedTextSizeSp() {
         try {
             ensurePrefs();
-            int sp = xPrefs.getInt(KEY_NET_SIZE, 12);
-            return Math.max(8, Math.min(18, sp));
+            int mode = getNetSpeedMode();
+            int sp = xPrefs.getInt(KEY_NET_SIZE, mode == 0 ? 12 : 9);
+            return Math.max(7, Math.min(18, sp));
         } catch (Throwable t) {
-            return 12f;
+            return 9f;
         }
     }
 
@@ -242,6 +265,24 @@ public class SignalHook implements IXposedHookLoadPackage {
         list.add(new WeakReference<>(tv));
     }
 
+    private static void applyNetSpeedLayoutStyle(TextView speedTv) {
+        int mode = getNetSpeedMode();
+        float sizeSp = getNetSpeedTextSizeSp();
+        if (mode == 0) {
+            speedTv.setSingleLine(true);
+            speedTv.setMaxLines(1);
+            speedTv.setLineSpacing(0f, 1.0f);
+            speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp);
+        } else {
+            speedTv.setSingleLine(false);
+            speedTv.setMaxLines(2);
+            speedTv.setLineSpacing(0f, 0.85f);
+            // Skala otomatis agar muat rapi 2 baris di status bar
+            float twoLineSp = sizeSp > 11f ? 9f : sizeSp;
+            speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, twoLineSp);
+        }
+    }
+
     private static void refreshAllLiveViews() {
         ensurePrefs();
         String newLabel = getCustomLabel();
@@ -249,7 +290,6 @@ public class SignalHook implements IXposedHookLoadPackage {
         Typeface newTf = getCustomTypeface();
         boolean hideVolte = isHideVolte();
         boolean netEnabled = isNetSpeedEnabled();
-        float netSize = getNetSpeedTextSizeSp();
 
         Iterator<WeakReference<ImageView>> imgIt = trackedSignalImages.iterator();
         while (imgIt.hasNext()) {
@@ -291,7 +331,7 @@ public class SignalHook implements IXposedHookLoadPackage {
             if (speedTv == null) {
                 netIt.remove();
             } else {
-                speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, netSize);
+                applyNetSpeedLayoutStyle(speedTv);
                 speedTv.setVisibility(netEnabled ? View.VISIBLE : View.GONE);
                 if (clockViewRef != null && clockViewRef.get() != null) {
                     speedTv.setTextColor(clockViewRef.get().getCurrentTextColor());
@@ -328,7 +368,6 @@ public class SignalHook implements IXposedHookLoadPackage {
 // --- BATAS TEMPEL BAGIAN 2 DI BAWAH INI ---
     private static boolean isValidLeftClock(TextView clock) {
         if (clock == null) return false;
-        // Tolak jika sudah ada Net Speed yang aktif di status bar
         if (!trackedNetSpeedViews.isEmpty()) {
             for (WeakReference<TextView> ref : trackedNetSpeedViews) {
                 if (ref.get() != null && ref.get().isAttachedToWindow()) {
@@ -336,7 +375,6 @@ public class SignalHook implements IXposedHookLoadPackage {
                 }
             }
         }
-        // Cek apakah berada di dalam QS Header (panel notifikasi yang ditarik)
         View curr = clock;
         while (curr != null) {
             int id = curr.getId();
@@ -352,7 +390,6 @@ public class SignalHook implements IXposedHookLoadPackage {
             if (!(curr.getParent() instanceof View)) break;
             curr = (View) curr.getParent();
         }
-        // Pastikan berada di separuh kiri layar (bukan jam kanan)
         int[] loc = new int[2];
         clock.getLocationOnScreen(loc);
         int screenWidth = clock.getResources().getDisplayMetrics().widthPixels;
@@ -363,7 +400,6 @@ public class SignalHook implements IXposedHookLoadPackage {
         if (clockView == null) return;
         registerLiveReceiver(clockView.getContext());
 
-        // Tunggu 1 frame layout selesai agar koordinat layar (loc[0]) akurat
         clockView.post(new Runnable() {
             @Override
             public void run() {
@@ -384,13 +420,13 @@ public class SignalHook implements IXposedHookLoadPackage {
                     Context ctx = clockView.getContext();
                     TextView speedTv = new TextView(ctx);
                     speedTv.setTag("fisbot69_netspeed");
-                    speedTv.setText("0 B/s");
+                    speedTv.setText("0\nkB/s");
                     speedTv.setTextColor(clockView.getCurrentTextColor());
-                    speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, getNetSpeedTextSizeSp());
                     speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-                    speedTv.setSingleLine(true);
-                    speedTv.setGravity(Gravity.CENTER_VERTICAL);
+                    speedTv.setGravity(Gravity.CENTER);
+                    speedTv.setIncludeFontPadding(false);
                     speedTv.setPadding(16, 0, 10, 0);
+                    applyNetSpeedLayoutStyle(speedTv);
                     speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
 
                     int clockPos = parent.indexOfChild(targetChild);
@@ -421,20 +457,23 @@ public class SignalHook implements IXposedHookLoadPackage {
                 try {
                     boolean enabled = isNetSpeedEnabled();
                     boolean hideIdle = isNetSpeedHideIdle();
+                    int mode = getNetSpeedMode();
+                    int unit = getNetSpeedUnit();
 
                     long now = System.currentTimeMillis();
                     long currentRx = TrafficStats.getTotalRxBytes();
                     long currentTx = TrafficStats.getTotalTxBytes();
                     long elapsed = Math.max(200, now - lastTimestamp);
 
-                    long deltaBytes = Math.max(0, (currentRx - lastRxBytes) + (currentTx - lastTxBytes));
-                    long bytesPerSec = (deltaBytes * 1000L) / elapsed;
+                    long rxPerSec = (Math.max(0, currentRx - lastRxBytes) * 1000L) / elapsed;
+                    long txPerSec = (Math.max(0, currentTx - lastTxBytes) * 1000L) / elapsed;
+                    long totalPerSec = rxPerSec + txPerSec;
 
                     lastRxBytes = currentRx;
                     lastTxBytes = currentTx;
                     lastTimestamp = now;
 
-                    String formatted = formatSpeed(bytesPerSec);
+                    String formatted = formatInfinitySpeed(rxPerSec, txPerSec, totalPerSec, mode, unit);
                     int clockColor = (clockViewRef != null && clockViewRef.get() != null)
                             ? clockViewRef.get().getCurrentTextColor() : Color.WHITE;
 
@@ -445,7 +484,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                             it.remove();
                             continue;
                         }
-                        if (!enabled || (bytesPerSec == 0 && hideIdle)) {
+                        if (!enabled || (totalPerSec == 0 && hideIdle)) {
                             speedTv.setVisibility(View.GONE);
                         } else {
                             speedTv.setVisibility(View.VISIBLE);
@@ -461,15 +500,47 @@ public class SignalHook implements IXposedHookLoadPackage {
         speedHandler.postDelayed(ticker, 1000);
     }
 
-    private static String formatSpeed(long bytesPerSec) {
-        if (bytesPerSec < 1024) {
-            return bytesPerSec + " B/s";
-        } else if (bytesPerSec < 1024 * 1024) {
-            double kb = bytesPerSec / 1024.0;
-            return String.format(Locale.US, kb >= 100 ? "%.0f KB/s" : "%.1f KB/s", kb);
+    private static String[] splitValueAndUnit(long bytesPerSec, int unitType) {
+        if (unitType == 1) {
+            // Bit per detik (bps, kbps, Mbps)
+            long bitsPerSec = bytesPerSec * 8L;
+            if (bitsPerSec < 1000) {
+                return new String[]{String.valueOf(bitsPerSec), "bps"};
+            } else if (bitsPerSec < 1000 * 1000) {
+                double kb = bitsPerSec / 1000.0;
+                return new String[]{String.format(Locale.US, kb >= 100 ? "%.0f" : "%.1f", kb), "kbps"};
+            } else {
+                double mb = bitsPerSec / (1000.0 * 1000.0);
+                return new String[]{String.format(Locale.US, "%.1f", mb), "Mbps"};
+            }
         } else {
-            double mb = bytesPerSec / (1024.0 * 1024.0);
-            return String.format(Locale.US, "%.1f MB/s", mb);
+            // Byte per detik ala Infinity X (B/s, kB/s, MB/s)
+            if (bytesPerSec < 1024) {
+                return new String[]{String.valueOf(bytesPerSec), "B/s"};
+            } else if (bytesPerSec < 1024 * 1024) {
+                double kb = bytesPerSec / 1024.0;
+                return new String[]{String.format(Locale.US, kb >= 100 ? "%.0f" : "%.1f", kb), "kB/s"};
+            } else {
+                double mb = bytesPerSec / (1024.0 * 1024.0);
+                return new String[]{String.format(Locale.US, "%.1f", mb), "MB/s"};
+            }
+        }
+    }
+
+    private static String formatInfinitySpeed(long rx, long tx, long total, int mode, int unit) {
+        if (mode == 2) {
+            // 2 Baris: Upload atas, Download bawah
+            String[] up = splitValueAndUnit(tx, unit);
+            String[] down = splitValueAndUnit(rx, unit);
+            return "↑" + up[0] + " " + up[1] + "\n↓" + down[0] + " " + down[1];
+        } else if (mode == 1) {
+            // 2 Baris ala Infinity X: Angka di atas, Satuan di bawah (0 / kB/s)
+            String[] parts = splitValueAndUnit(total, unit);
+            return parts[0] + "\n" + parts[1];
+        } else {
+            // 1 Baris Gabung: 882 B/s
+            String[] parts = splitValueAndUnit(total, unit);
+            return parts[0] + " " + parts[1];
         }
     }
 
