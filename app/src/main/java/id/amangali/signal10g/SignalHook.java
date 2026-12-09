@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -16,6 +17,7 @@ import android.net.TrafficStats;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -45,7 +47,7 @@ public class SignalHook implements IXposedHookLoadPackage {
     public static final String KEY_LABEL = "custom_signal_text";
     public static final String KEY_SIZE = "custom_signal_size";
     public static final String KEY_COLOR = "custom_signal_color";
-    public static final String KEY_STYLE = "custom_signal_style"; // 0=Bold, 1=Normal, 2=Italic
+    public static final String KEY_STYLE = "custom_signal_style";
     public static final String KEY_HIDE_VOLTE = "hide_volte_icon";
 
     public static final String KEY_NET_ENABLE = "net_speed_enable";
@@ -55,14 +57,12 @@ public class SignalHook implements IXposedHookLoadPackage {
     private static XSharedPreferences xPrefs;
     private static boolean receiverRegistered = false;
 
-    // Cache referensi view untuk Live Apply
     private static final List<WeakReference<ImageView>> trackedSignalImages = new ArrayList<>();
     private static final List<WeakReference<TextView>> trackedSignalTexts = new ArrayList<>();
     private static final List<WeakReference<ImageView>> trackedVolteImages = new ArrayList<>();
     private static WeakReference<TextView> netSpeedViewRef = null;
     private static WeakReference<TextView> clockViewRef = null;
 
-    // Variabel TrafficStats
     private static Handler speedHandler;
     private static long lastRxBytes = -1;
     private static long lastTxBytes = -1;
@@ -192,7 +192,6 @@ public class SignalHook implements IXposedHookLoadPackage {
 
             @Override
             public void setColorFilter(ColorFilter colorFilter) {
-                // Terapkan filter warna sistem hanya jika pengguna memilih warna putih standar
                 if (textColor == Color.WHITE) {
                     paint.setColorFilter(colorFilter);
                 }
@@ -250,7 +249,6 @@ public class SignalHook implements IXposedHookLoadPackage {
         Typeface newTf = getCustomTypeface();
         boolean hideVolte = isHideVolte();
 
-        // 1. Update ImageView ikon sinyal
         Iterator<WeakReference<ImageView>> imgIt = trackedSignalImages.iterator();
         while (imgIt.hasNext()) {
             ImageView iv = imgIt.next().get();
@@ -262,7 +260,6 @@ public class SignalHook implements IXposedHookLoadPackage {
             }
         }
 
-        // 2. Update TextView ikon sinyal
         Iterator<WeakReference<TextView>> txtIt = trackedSignalTexts.iterator();
         while (txtIt.hasNext()) {
             TextView tv = txtIt.next().get();
@@ -276,7 +273,6 @@ public class SignalHook implements IXposedHookLoadPackage {
             }
         }
 
-        // 3. Update visibilitas VoLTE
         Iterator<WeakReference<ImageView>> volteIt = trackedVolteImages.iterator();
         while (volteIt.hasNext()) {
             ImageView iv = volteIt.next().get();
@@ -287,7 +283,6 @@ public class SignalHook implements IXposedHookLoadPackage {
             }
         }
 
-        // 4. Update Net Speed View
         if (netSpeedViewRef != null) {
             TextView speedTv = netSpeedViewRef.get();
             if (speedTv != null) {
@@ -308,11 +303,16 @@ public class SignalHook implements IXposedHookLoadPackage {
             BroadcastReceiver receiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
-                    new Handler(Looper.getMainLooper()).post(SignalHook::refreshAllLiveViews);
+                    new Handler(Looper.getMainLooper()).post(new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshAllLiveViews();
+                        }
+                    });
                 }
             };
             if (Build.VERSION.SDK_INT >= 33) {
-                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+                XposedHelpers.callMethod(appCtx, "registerReceiver", receiver, filter, 2);
             } else {
                 appCtx.registerReceiver(receiver, filter);
             }
@@ -320,8 +320,8 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
     }
-
-    private static void setupNetSpeedView(TextView clockView) {
+// --- BATAS TEMPEL BAGIAN 2 DI BAWAH INI ---
+            private static void setupNetSpeedView(TextView clockView) {
         if (clockView == null) return;
         clockViewRef = new WeakReference<>(clockView);
         registerLiveReceiver(clockView.getContext());
@@ -329,7 +329,6 @@ public class SignalHook implements IXposedHookLoadPackage {
         if (!(clockView.getParent() instanceof ViewGroup)) return;
         ViewGroup parent = (ViewGroup) clockView.getParent();
 
-        // Cek apakah sudah pernah disuntikkan
         TextView existing = parent.findViewWithTag("fisbot69_netspeed");
         if (existing != null) {
             netSpeedViewRef = new WeakReference<>(existing);
@@ -393,7 +392,6 @@ public class SignalHook implements IXposedHookLoadPackage {
                                 speedTv.setText(formatSpeed(bytesPerSec));
                             }
 
-                            // Sinkronkan warna teks dengan jam (Light/Dark status bar)
                             if (clockViewRef != null && clockViewRef.get() != null) {
                                 speedTv.setTextColor(clockViewRef.get().getCurrentTextColor());
                             }
@@ -436,9 +434,10 @@ public class SignalHook implements IXposedHookLoadPackage {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             try {
-                                Context ctx = (Context) XposedHelpers.getObjectField(
-                                        XposedHelpers.getSurroundingThis(param.thisObject), "mContext");
-                                if (ctx != null && ctx.checkSelfPermission("android.permission.READ_CONTACTS") != 0) {
+                                Object outer = XposedHelpers.getSurroundingThis(param.thisObject);
+                                Context ctx = (Context) XposedHelpers.getObjectField(outer, "mContext");
+                                if (ctx != null && ctx.checkPermission("android.permission.READ_CONTACTS",
+                                        Process.myPid(), Process.myUid()) != PackageManager.PERMISSION_GRANTED) {
                                     param.setResult(null);
                                 }
                             } catch (Throwable ignored) {
@@ -471,7 +470,7 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
-        // 3. Hook Resources.getDrawable untuk ikon sinyal
+        // 3. Hook Resources.getDrawable
         try {
             XposedHelpers.findAndHookMethod(
                     Resources.class,
@@ -500,7 +499,7 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
-        // 4. Hook ImageView.setImageResource untuk ikon sinyal & sembunyikan VoLTE
+        // 4. Hook ImageView.setImageResource
         try {
             XposedHelpers.findAndHookMethod(
                     ImageView.class,
@@ -508,4 +507,66 @@ public class SignalHook implements IXposedHookLoadPackage {
                     int.class,
                     new XC_MethodHook() {
                         @Override
-                        p
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                ImageView iv = (ImageView) param.thisObject;
+                                registerLiveReceiver(iv.getContext());
+                                int id = (int) param.args[0];
+                                if (id == 0) return;
+                                String entryName = iv.getResources().getResourceEntryName(id);
+
+                                if (isVolteIconName(entryName)) {
+                                    trackImageView(trackedVolteImages, iv);
+                                    if (isHideVolte()) {
+                                        iv.setVisibility(View.GONE);
+                                    }
+                                    return;
+                                }
+
+                                if (isTargetMobileIconName(entryName)) {
+                                    trackImageView(trackedSignalImages, iv);
+                                    iv.setImageDrawable(createCustomSignalDrawable(68, 42));
+                                    param.setResult(null);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable ignored) {
+        }
+
+        // 5. Hook TextView.setText
+        try {
+            XposedHelpers.findAndHookMethod(
+                    TextView.class,
+                    "setText",
+                    CharSequence.class,
+                    TextView.BufferType.class,
+                    boolean.class,
+                    int.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                CharSequence text = (CharSequence) param.args[0];
+                                if (text != null) {
+                                    String raw = text.toString().trim();
+                                    if (raw.equals("4G") || raw.equals("4G+") || raw.equals("LTE") || raw.equals("LTE+")) {
+                                        TextView tv = (TextView) param.thisObject;
+                                        registerLiveReceiver(tv.getContext());
+                                        trackTextView(tv);
+                                        param.args[0] = getCustomLabel();
+                                        tv.setTextColor(getCustomColor());
+                                        tv.setTypeface(getCustomTypeface());
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable ignored) {
+        }
+    }
+}
