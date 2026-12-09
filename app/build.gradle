@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'id.amangali.signal10g'
+    namespace 'id.fisbot.v69'
     compileSdk 35
 
     defaultConfig {
-        applicationId "id.amangali.signal10g"
+        applicationId "id.fisbot.v69"
         minSdk 31
         targetSdk 35
         versionCode 2
