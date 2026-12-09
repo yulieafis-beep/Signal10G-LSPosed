@@ -243,8 +243,14 @@ public class SignalHook implements IXposedHookLoadPackage {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 lp.gravity = Gravity.CENTER_VERTICAL;
                 parent.addView(speedTv, pos >= 0 ? pos + 1 : parent.getChildCount(), lp);
-                                trackView(trackedNetSpeedViews, speedTv);
+                                                trackView(trackedNetSpeedViews, speedTv);
                 startSpeedMonitor();
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private static void startSpeedMonitor() {
+
             } catch (Throwable ignored) {}
         });
     }
