@@ -249,20 +249,8 @@ public class SignalHook implements IXposedHookLoadPackage {
         });
     }
 
-    private static void startSpeedMonitor() {
-        if (speedHandler != null) return;
+        private static void startSpeedMonitor() {
 
-    }
-
-    private static void startSpeedMonitor() {
-
-            } catch (Throwable ignored) {}
-        });
-    }
-
-    private static void startSpeedMonitor() {
-
-                          private static void startSpeedMonitor() {
         if (speedHandler != null) return;
         speedHandler = new Handler(Looper.getMainLooper());
         lastRxBytes = TrafficStats.getTotalRxBytes(); lastTxBytes = TrafficStats.getTotalTxBytes(); lastTimestamp = System.currentTimeMillis();
