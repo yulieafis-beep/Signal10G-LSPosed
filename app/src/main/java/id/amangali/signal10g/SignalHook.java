@@ -60,7 +60,7 @@ public class SignalHook implements IXposedHookLoadPackage {
     private static final List<WeakReference<ImageView>> trackedSignalImages = new ArrayList<>();
     private static final List<WeakReference<TextView>> trackedSignalTexts = new ArrayList<>();
     private static final List<WeakReference<ImageView>> trackedVolteImages = new ArrayList<>();
-    private static WeakReference<TextView> netSpeedViewRef = null;
+    private static final List<WeakReference<TextView>> trackedNetSpeedViews = new ArrayList<>();
     private static WeakReference<TextView> clockViewRef = null;
 
     private static Handler speedHandler;
@@ -235,11 +235,11 @@ public class SignalHook implements IXposedHookLoadPackage {
         list.add(new WeakReference<>(iv));
     }
 
-    private static void trackTextView(TextView tv) {
-        for (WeakReference<TextView> ref : trackedSignalTexts) {
+    private static void trackTextView(List<WeakReference<TextView>> list, TextView tv) {
+        for (WeakReference<TextView> ref : list) {
             if (ref.get() == tv) return;
         }
-        trackedSignalTexts.add(new WeakReference<>(tv));
+        list.add(new WeakReference<>(tv));
     }
 
     private static void refreshAllLiveViews() {
@@ -248,6 +248,8 @@ public class SignalHook implements IXposedHookLoadPackage {
         int newColor = getCustomColor();
         Typeface newTf = getCustomTypeface();
         boolean hideVolte = isHideVolte();
+        boolean netEnabled = isNetSpeedEnabled();
+        float netSize = getNetSpeedTextSizeSp();
 
         Iterator<WeakReference<ImageView>> imgIt = trackedSignalImages.iterator();
         while (imgIt.hasNext()) {
@@ -283,11 +285,14 @@ public class SignalHook implements IXposedHookLoadPackage {
             }
         }
 
-        if (netSpeedViewRef != null) {
-            TextView speedTv = netSpeedViewRef.get();
-            if (speedTv != null) {
-                speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, getNetSpeedTextSizeSp());
-                speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
+        Iterator<WeakReference<TextView>> netIt = trackedNetSpeedViews.iterator();
+        while (netIt.hasNext()) {
+            TextView speedTv = netIt.next().get();
+            if (speedTv == null) {
+                netIt.remove();
+            } else {
+                speedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, netSize);
+                speedTv.setVisibility(netEnabled ? View.VISIBLE : View.GONE);
                 if (clockViewRef != null && clockViewRef.get() != null) {
                     speedTv.setTextColor(clockViewRef.get().getCurrentTextColor());
                 }
@@ -321,11 +326,35 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
     }
 // --- BATAS TEMPEL BAGIAN 2 DI BAWAH INI ---
+            private static boolean isInsideLeftStatusBar(View view) {
+        View curr = view;
+        while (curr != null) {
+            int id = curr.getId();
+            if (id != View.NO_ID) {
+                try {
+                    String name = curr.getResources().getResourceEntryName(id);
+                    if ("status_bar_left_side".equals(name) || "left_clock_container".equals(name)) {
+                        return true;
+                    }
+                    if ("system_icons".equals(name) || "status_bar_end_side_content".equals(name) || "qs_header".equals(name)) {
+                        return false;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (!(curr.getParent() instanceof View)) break;
+            curr = (View) curr.getParent();
+        }
+        return false;
+    }
+
     private static void setupNetSpeedView(TextView clockView) {
-        if (clockView == null) return;
+        if (clockView == null || !isInsideLeftStatusBar(clockView)) return;
+
         clockViewRef = new WeakReference<>(clockView);
         registerLiveReceiver(clockView.getContext());
 
+        // Cari LinearLayout kontainer kiri yang membungkus jam secara langsung
         View targetChild = clockView;
         ViewGroup parent = (clockView.getParent() instanceof ViewGroup) ? (ViewGroup) clockView.getParent() : null;
         while (parent != null && !(parent instanceof LinearLayout) && (parent.getParent() instanceof ViewGroup)) {
@@ -334,10 +363,14 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
         if (parent == null) return;
 
-        TextView existing = parent.findViewWithTag("fisbot69_netspeed");
-        if (existing != null) {
-            netSpeedViewRef = new WeakReference<>(existing);
-            return;
+        // Cegah duplikasi di parent maupun root status bar
+        View rootView = clockView.getRootView();
+        if (rootView != null) {
+            TextView existingInRoot = rootView.findViewWithTag("fisbot69_netspeed");
+            if (existingInRoot != null) {
+                trackTextView(trackedNetSpeedViews, existingInRoot);
+                return;
+            }
         }
 
         Context ctx = clockView.getContext();
@@ -349,16 +382,17 @@ public class SignalHook implements IXposedHookLoadPackage {
         speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         speedTv.setSingleLine(true);
         speedTv.setGravity(Gravity.CENTER_VERTICAL);
-        speedTv.setPadding(12, 0, 8, 0);
+        speedTv.setPadding(16, 0, 10, 0);
         speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
 
-        int insertIndex = parent.indexOfChild(targetChild) + 1;
+        int clockPos = parent.indexOfChild(targetChild);
+        int insertIndex = (clockPos >= 0) ? (clockPos + 1) : parent.getChildCount();
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
         lp.gravity = Gravity.CENTER_VERTICAL;
         parent.addView(speedTv, insertIndex, lp);
 
-        netSpeedViewRef = new WeakReference<>(speedTv);
+        trackTextView(trackedNetSpeedViews, speedTv);
         startSpeedMonitor();
     }
 
@@ -373,33 +407,38 @@ public class SignalHook implements IXposedHookLoadPackage {
             @Override
             public void run() {
                 try {
-                    TextView speedTv = netSpeedViewRef != null ? netSpeedViewRef.get() : null;
-                    if (speedTv != null) {
-                        if (!isNetSpeedEnabled()) {
+                    boolean enabled = isNetSpeedEnabled();
+                    boolean hideIdle = isNetSpeedHideIdle();
+
+                    long now = System.currentTimeMillis();
+                    long currentRx = TrafficStats.getTotalRxBytes();
+                    long currentTx = TrafficStats.getTotalTxBytes();
+                    long elapsed = Math.max(200, now - lastTimestamp);
+
+                    long deltaBytes = Math.max(0, (currentRx - lastRxBytes) + (currentTx - lastTxBytes));
+                    long bytesPerSec = (deltaBytes * 1000L) / elapsed;
+
+                    lastRxBytes = currentRx;
+                    lastTxBytes = currentTx;
+                    lastTimestamp = now;
+
+                    String formatted = formatSpeed(bytesPerSec);
+                    int clockColor = (clockViewRef != null && clockViewRef.get() != null)
+                            ? clockViewRef.get().getCurrentTextColor() : Color.WHITE;
+
+                    Iterator<WeakReference<TextView>> it = trackedNetSpeedViews.iterator();
+                    while (it.hasNext()) {
+                        TextView speedTv = it.next().get();
+                        if (speedTv == null) {
+                            it.remove();
+                            continue;
+                        }
+                        if (!enabled || (bytesPerSec == 0 && hideIdle)) {
                             speedTv.setVisibility(View.GONE);
                         } else {
-                            long now = System.currentTimeMillis();
-                            long currentRx = TrafficStats.getTotalRxBytes();
-                            long currentTx = TrafficStats.getTotalTxBytes();
-                            long elapsed = Math.max(200, now - lastTimestamp);
-
-                            long deltaBytes = Math.max(0, (currentRx - lastRxBytes) + (currentTx - lastTxBytes));
-                            long bytesPerSec = (deltaBytes * 1000L) / elapsed;
-
-                            lastRxBytes = currentRx;
-                            lastTxBytes = currentTx;
-                            lastTimestamp = now;
-
-                            if (bytesPerSec == 0 && isNetSpeedHideIdle()) {
-                                speedTv.setVisibility(View.GONE);
-                            } else {
-                                speedTv.setVisibility(View.VISIBLE);
-                                speedTv.setText(formatSpeed(bytesPerSec));
-                            }
-
-                            if (clockViewRef != null && clockViewRef.get() != null) {
-                                speedTv.setTextColor(clockViewRef.get().getCurrentTextColor());
-                            }
+                            speedTv.setVisibility(View.VISIBLE);
+                            speedTv.setText(formatted);
+                            speedTv.setTextColor(clockColor);
                         }
                     }
                 } catch (Throwable ignored) {
@@ -453,7 +492,7 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
-        // 2. Hook Jam Status Bar Kiri (onAttachedToWindow universal Android 15-17)
+        // 2. Hook Jam Status Bar Kiri Saja
         try {
             Class<?> clockClass = XposedHelpers.findClass(
                     "com.android.systemui.statusbar.policy.Clock", lpparam.classLoader);
@@ -467,7 +506,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                                 TextView clock = (TextView) param.thisObject;
                                 int id = clock.getId();
                                 String resName = id != View.NO_ID ? clock.getResources().getResourceEntryName(id) : "";
-                                if ("clock".equals(resName) || resName.contains("clock")) {
+                                if ("clock".equals(resName)) {
                                     setupNetSpeedView(clock);
                                 }
                             } catch (Throwable ignored) {
@@ -563,7 +602,7 @@ public class SignalHook implements IXposedHookLoadPackage {
                                     if (raw.equals("4G") || raw.equals("4G+") || raw.equals("LTE") || raw.equals("LTE+")) {
                                         TextView tv = (TextView) param.thisObject;
                                         registerLiveReceiver(tv.getContext());
-                                        trackTextView(tv);
+                                        trackTextView(trackedSignalTexts, tv);
                                         param.args[0] = getCustomLabel();
                                         tv.setTextColor(getCustomColor());
                                         tv.setTypeface(getCustomTypeface());
