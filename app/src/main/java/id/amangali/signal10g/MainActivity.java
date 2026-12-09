@@ -101,7 +101,6 @@ public class MainActivity extends Activity {
         status.setPadding(0, 0, 0, 16);
         root.addView(status);
 
-        // ================= BAGIAN 1: TEKS & UKURAN SINYAL =================
         root.addView(makeSectionHeader("1. Kustomisasi Ikon Sinyal"));
 
         EditText input = new EditText(this);
@@ -125,7 +124,6 @@ public class MainActivity extends Activity {
         sizeSeek.setProgress(Math.max(0, Math.min(110, currentSize - 50)));
         root.addView(sizeSeek);
 
-        // Input Warna Hex
         TextView colorLabel = new TextView(this);
         colorLabel.setText("Warna Teks Sinyal (Hex, contoh #FFFFFF / #FFD700):");
         colorLabel.setTextColor(Color.WHITE);
@@ -141,8 +139,7 @@ public class MainActivity extends Activity {
         colorInput.setBackgroundColor(Color.parseColor("#1E1E1E"));
         colorInput.setPadding(32, 22, 32, 22);
         root.addView(colorInput);
-
-        // Tombol Preset Warna Cepat
+// --- BATAS TEMPEL BAGIAN 2 DI BAWAH INI ---
         LinearLayout colorRow = new LinearLayout(this);
         colorRow.setOrientation(LinearLayout.HORIZONTAL);
         colorRow.setPadding(0, 12, 0, 12);
@@ -172,7 +169,6 @@ public class MainActivity extends Activity {
         }
         root.addView(colorRow);
 
-        // Pilihan Gaya Font
         final int[] selectedStyle = {currentStyle};
         Button btnStyle = new Button(this);
         String[] styleNames = {"Gaya Font: BOLD (Tebal)", "Gaya Font: NORMAL", "Gaya Font: BOLD ITALIC (Miring)"};
@@ -187,7 +183,6 @@ public class MainActivity extends Activity {
         });
         root.addView(btnStyle);
 
-        // Checkbox Sembunyikan VoLTE
         CheckBox cbHideVolte = new CheckBox(this);
         cbHideVolte.setText("Sembunyikan Ikon VoLTE / HD");
         cbHideVolte.setTextColor(Color.WHITE);
@@ -199,7 +194,6 @@ public class MainActivity extends Activity {
         });
         root.addView(cbHideVolte);
 
-        // ================= BAGIAN 2: NET SPEED METER (KIRI) =================
         root.addView(makeSectionHeader("2. Net Speed Meter (Samping Jam Kiri)"));
 
         CheckBox cbNetEnable = new CheckBox(this);
@@ -230,7 +224,7 @@ public class MainActivity extends Activity {
         root.addView(netSizeLabel);
 
         SeekBar netSizeSeek = new SeekBar(this);
-        netSizeSeek.setMax(10); // 8sp .. 18sp
+        netSizeSeek.setMax(10);
         netSizeSeek.setProgress(Math.max(0, Math.min(10, netSize - 8)));
         netSizeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -269,7 +263,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Tombol Terapkan Utama
         Button btnSave = new Button(this);
         btnSave.setText("TERAPKAN LANGSUNG (LIVE APPLY)");
         btnSave.setBackgroundColor(Color.parseColor("#2E7D32"));
@@ -303,7 +296,6 @@ public class MainActivity extends Activity {
         });
         root.addView(btnSave);
 
-        // Preset Teks Cepat
         root.addView(makeSectionHeader("3. Pilihan Cepat Teks Jaringan"));
         String[] presets = {"5G", "5G+", "5G UC", "6G", "7G", "8G", "9G", "10G"};
         for (String p : presets) {
