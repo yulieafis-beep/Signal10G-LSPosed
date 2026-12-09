@@ -321,13 +321,18 @@ public class SignalHook implements IXposedHookLoadPackage {
         }
     }
 // --- BATAS TEMPEL BAGIAN 2 DI BAWAH INI ---
-            private static void setupNetSpeedView(TextView clockView) {
+    private static void setupNetSpeedView(TextView clockView) {
         if (clockView == null) return;
         clockViewRef = new WeakReference<>(clockView);
         registerLiveReceiver(clockView.getContext());
 
-        if (!(clockView.getParent() instanceof ViewGroup)) return;
-        ViewGroup parent = (ViewGroup) clockView.getParent();
+        View targetChild = clockView;
+        ViewGroup parent = (clockView.getParent() instanceof ViewGroup) ? (ViewGroup) clockView.getParent() : null;
+        while (parent != null && !(parent instanceof LinearLayout) && (parent.getParent() instanceof ViewGroup)) {
+            targetChild = parent;
+            parent = (ViewGroup) parent.getParent();
+        }
+        if (parent == null) return;
 
         TextView existing = parent.findViewWithTag("fisbot69_netspeed");
         if (existing != null) {
@@ -344,14 +349,14 @@ public class SignalHook implements IXposedHookLoadPackage {
         speedTv.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         speedTv.setSingleLine(true);
         speedTv.setGravity(Gravity.CENTER_VERTICAL);
-        speedTv.setPadding(14, 0, 8, 0);
+        speedTv.setPadding(12, 0, 8, 0);
         speedTv.setVisibility(isNetSpeedEnabled() ? View.VISIBLE : View.GONE);
 
-        int clockIndex = parent.indexOfChild(clockView);
+        int insertIndex = parent.indexOfChild(targetChild) + 1;
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
         lp.gravity = Gravity.CENTER_VERTICAL;
-        parent.addView(speedTv, clockIndex + 1, lp);
+        parent.addView(speedTv, insertIndex, lp);
 
         netSpeedViewRef = new WeakReference<>(speedTv);
         startSpeedMonitor();
@@ -448,18 +453,21 @@ public class SignalHook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {
         }
 
-        // 2. Hook Jam Status Bar Kiri untuk menyuntikkan Net Speed Meter
+        // 2. Hook Jam Status Bar Kiri (onAttachedToWindow universal Android 15-17)
         try {
+            Class<?> clockClass = XposedHelpers.findClass(
+                    "com.android.systemui.statusbar.policy.Clock", lpparam.classLoader);
             XposedHelpers.findAndHookMethod(
-                    "com.android.systemui.statusbar.policy.Clock",
-                    lpparam.classLoader,
-                    "updateClock",
+                    clockClass,
+                    "onAttachedToWindow",
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             try {
                                 TextView clock = (TextView) param.thisObject;
-                                if (clock.getParent() != null) {
+                                int id = clock.getId();
+                                String resName = id != View.NO_ID ? clock.getResources().getResourceEntryName(id) : "";
+                                if ("clock".equals(resName) || resName.contains("clock")) {
                                     setupNetSpeedView(clock);
                                 }
                             } catch (Throwable ignored) {
