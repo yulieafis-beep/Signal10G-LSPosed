@@ -363,7 +363,4 @@ public class SignalHook implements IXposedHookLoadPackage {
     }
                                             }
 
-        } catch (Throwable ignored) {}
-    }
-            }
               
