@@ -343,7 +343,7 @@ public class SignalHook implements IXposedHookLoadPackage {
             });
         } catch (Throwable ignored) {}
         try {
-            XposedHelpers.findAndHookMethod(ImageView.class, "setImageResource", int.class, new XC_MethodHook() {
+                        XposedHelpers.findAndHookMethod(ImageView.class, "setImageResource", int.class, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
                     try {
                         ImageView iv = (ImageView) p.thisObject; registerLiveReceiver(iv.getContext());
@@ -371,6 +371,10 @@ public class SignalHook implements IXposedHookLoadPackage {
                     } catch (Throwable ignored) {}
                 }
             });
+        } catch (Throwable ignored) {}
+    }
+                                            }
+
         } catch (Throwable ignored) {}
     }
             }
